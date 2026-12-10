@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PyQt6.QtCore import QPointF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -42,6 +42,20 @@ def render_scalar(values: np.ndarray, colormap: str = 'gray') -> np.ndarray:
     return (rgba[..., :3] * 255.0).astype(np.uint8)
 
 
+def _short(value: float) -> str:
+    """Compact axis label for the colour bar."""
+    magnitude = abs(value)
+    if magnitude >= 1e6:
+        return f'{value / 1e6:.2f}M'
+    if magnitude >= 1e3:
+        return f'{value / 1e3:.1f}k'
+    if magnitude >= 100:
+        return f'{value:.0f}'
+    if magnitude >= 1:
+        return f'{value:.2f}'
+    return f'{value:.3g}'
+
+
 class ImageView(QWidget):
     """Renders an array with a colormap and reports clicks in image coordinates."""
 
@@ -58,6 +72,10 @@ class ImageView(QWidget):
         self._pick_mode = 'pixel'
         self._origin = QPointF(0, 0)
         self._scale = 1.0
+        self._vmin = 0.0
+        self._vmax = 1.0
+        self._colormap = 'gray'
+        self._show_bar = True
 
         self._label = QLabel()
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -80,9 +98,12 @@ class ImageView(QWidget):
         self._label.clear()
 
     def set_roi(self, bounds) -> None:
-        """Draw an ROI rectangle using this view's own coordinate system."""
+        """Draw an ROI rectangle; accepts RoiBounds or a flat tuple."""
         if bounds is None:
             self._roi = None
+        elif hasattr(bounds, 'row_start'):
+            self._roi = ((bounds.row_start, bounds.col_start),
+                         (bounds.row_end, bounds.col_end))
         else:
             self._roi = ((bounds[0], bounds[1]), (bounds[2], bounds[3]))
         self._redraw()
@@ -104,8 +125,15 @@ class ImageView(QWidget):
 
         if data.ndim == 3 and data.shape[2] == 3:
             rgb = np.clip(data, 0, 255).astype(np.uint8)
+            self._show_bar = False
         elif data.ndim == 2:
             rgb = render_scalar(data, colormap)
+            finite = data[np.isfinite(data)]
+            if finite.size:
+                self._vmin = float(finite.min())
+                self._vmax = float(finite.max())
+            self._colormap = colormap
+            self._show_bar = True
         else:
             return
 
@@ -126,13 +154,19 @@ class ImageView(QWidget):
         if label_size.width() < 4 or label_size.height() < 4:
             return
 
-        scaled = self._pixmap.scaled(label_size,
+        bar_width = 58 if self._show_bar else 0
+        usable = label_size
+        if bar_width:
+            usable = QSize(max(4, label_size.width() - bar_width),
+                           label_size.height())
+
+        scaled = self._pixmap.scaled(usable,
                                      Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
 
         self._scale = scaled.width() / max(1, self._pixmap.width())
-        self._origin = QPointF((label_size.width() - scaled.width()) / 2.0,
-                               (label_size.height() - scaled.height()) / 2.0)
+        self._origin = QPointF((usable.width() - scaled.width()) / 2.0,
+                               (usable.height() - scaled.height()) / 2.0)
 
         canvas = QPixmap(label_size)
         canvas.fill(QColor(PLOT_BACKGROUND))
@@ -176,8 +210,46 @@ class ImageView(QWidget):
             painter.drawRect(int(centre.x() - sx / 2), int(centre.y() - sy / 2),
                              max(3, int(sx)), max(3, int(sy)))
 
+        if self._show_bar and scaled.height() > 30:
+            bar_x = int(self._origin.x() + scaled.width() + 12)
+            bar_top = int(self._origin.y())
+            bar_height = int(scaled.height())
+            bar_w = 14
+
+            gradient = self._bar_brush(bar_w, bar_height)
+            painter.fillRect(bar_x, bar_top, bar_w, bar_height, gradient)
+
+            pen = QPen(QColor('#3a4a5c'))
+            pen.setWidth(1)
+            painter.setPen(pen)
+            painter.drawRect(bar_x, bar_top, bar_w, bar_height)
+
+            painter.setPen(QColor('#aab8c8'))
+            painter.drawText(bar_x + bar_w + 4, bar_top + 9,
+                             _short(self._vmax))
+            painter.drawText(bar_x + bar_w + 4, bar_top + bar_height,
+                             _short(self._vmin))
+
         painter.end()
         self._label.setPixmap(canvas)
+
+    def _bar_brush(self, width: int, height: int):
+        """Vertical gradient matching the current colormap."""
+        from matplotlib import colormaps as mpl_colormaps
+        from PyQt6.QtGui import QLinearGradient
+
+        key = 'viridis' if self._colormap == 'parula' else self._colormap
+        try:
+            cmap = mpl_colormaps[key]
+        except KeyError:
+            cmap = mpl_colormaps['gray']
+
+        gradient = QLinearGradient(0, 0, 0, height)
+        for step in range(11):
+            t = step / 10.0
+            r, g, b, _ = cmap(t)
+            gradient.setColorAt(1.0 - t, QColor(int(r * 255), int(g * 255), int(b * 255)))
+        return gradient
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._pixmap is None or event.button() != Qt.MouseButton.LeftButton:

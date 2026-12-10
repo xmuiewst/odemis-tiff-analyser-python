@@ -115,6 +115,14 @@ class MapPanel(QWidget):
         if index >= 0:
             self.colormap_combo.setCurrentIndex(index)
 
+    def lock_colormap(self, locked: bool) -> None:
+        """Grayscale SEM layers have no palette to choose."""
+        self.colormap_combo.setEnabled(not locked)
+        if locked:
+            index = self.colormap_combo.findData('gray')
+            if index >= 0:
+                self.colormap_combo.setCurrentIndex(index)
+
     def set_fwhm_method(self, key: str) -> None:
         index = self.fwhm_combo.findData(key)
         if index >= 0:

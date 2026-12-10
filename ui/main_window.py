@@ -331,6 +331,24 @@ class MainWindow(QMainWindow):
         self.total_map.set_active_mapping(self.total_mapping)
         self.total_map.set_fwhm_method(self.total_fwhm)
 
+    def _sem_colormap(self) -> str:
+        """Visible-light ramps encode wavelength, so they cannot map grayscale data.
+
+        When the previous choice was the wavelength ramp the dropdown is moved to
+        gray as well, so the control always shows what is actually drawn.
+        """
+        if self.total_colormap != 'visible':
+            return self.total_colormap
+
+        self.total_colormap = 'gray'
+        combo = self.total_map.colormap_combo
+        index = combo.findData('gray')
+        if index >= 0:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(index)
+            combo.blockSignals(False)
+        return 'gray'
+
     def _render_raw_total(self) -> None:
         layer = self.display_combo.currentData()
         if layer == 'clband':
@@ -342,12 +360,14 @@ class MainWindow(QMainWindow):
             return
 
         if layer == 'survey' and self.data.survey_map is not None:
-            self._show_scalar(self.total_map, self.data.survey_map, 'gray',
+            self._show_scalar(self.total_map, self.data.survey_map,
+                              self._sem_colormap(),
                               'SEM Survey (as acquired)', 'counts')
             return
 
         if layer == 'concurrent' and self.data.concurrent_map is not None:
-            self._show_scalar(self.total_map, self.data.concurrent_map, 'gray',
+            self._show_scalar(self.total_map, self.data.concurrent_map,
+                              self._sem_colormap(),
                               'SEM Concurrent', 'counts')
             return
 
@@ -468,27 +488,45 @@ class MainWindow(QMainWindow):
 
     def _apply_map(self, panel: MapPanel, values: np.ndarray, info, colormap: str,
                    mode: str) -> None:
+        """Render a mapping, keeping the dropdown and the drawing consistent."""
         if colormap == 'visible' and info.kind == 'peak_wl' and self.data.axis_is_wavelength:
             rgb, counts = visible_rgb(values)
             panel.view.set_image(rgb)
             caption = info.label
             if counts['uv'] or counts['ir']:
-                caption += f" | out of 380-780 nm: {counts['uv']} UV px, {counts['ir']} IR px"
+                caption += (f" | out of 380-780 nm: {counts['uv']} UV px, "
+                            f"{counts['ir']} IR px")
             panel.set_caption(caption)
+            self._sync_panel_colormap(panel, 'visible')
             return
 
-        if colormap == 'visible' and not self.data.axis_is_wavelength:
-            colormap = 'turbo'
+        resolved = colormap
+        if colormap == 'visible':
+            resolved = 'turbo' if not self.data.axis_is_wavelength else 'gray'
+            self._sync_panel_colormap(panel, resolved)
 
-        self._show_scalar(panel, values, colormap,
-                          info.label if not is_fwhm_mode(mode) else info.label,
-                          info.units)
+        self._show_scalar(panel, values, resolved, info.label, info.units)
+
+    def _sync_panel_colormap(self, panel: MapPanel, key: str) -> None:
+        """Move the dropdown without re-entering the change handler."""
+        combo = panel.colormap_combo
+        index = combo.findData(key)
+        if index < 0:
+            return
+        combo.blockSignals(True)
+        combo.setCurrentIndex(index)
+        combo.blockSignals(False)
+
+        if panel is self.total_map:
+            self.total_colormap = key
+        elif panel is self.roi_map:
+            self.roi_colormap = key
 
     def _show_scalar(self, panel: MapPanel, values: np.ndarray, colormap: str,
                      caption: str, units: str) -> None:
         panel.view.set_image(values, colormap)
         panel.set_caption(caption)
-        panel.set_colormap(colormap)
+        self._sync_panel_colormap(panel, colormap)
 
     # --------------------------------------------------------------- actions
 
