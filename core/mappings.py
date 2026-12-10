@@ -193,7 +193,7 @@ def compute_mapping(data, mode: str, band: tuple[float, float] | None = None,
             fit = nonlinear_spectrum_fit(x, spectrum, 'gaussian')
             return fit.rsquare if fit.valid else 0.0
 
-        values = _per_pixel(x, cube, compute, smooth_window)
+        values = _per_pixel(x, cube, compute, smooth_window, progress)
         return values, MappingInfo('rsquare', 'Gaussian Fit R2', '', 0.0, 1.0)
 
     raise ValueError(f'Unknown mapping mode: {mode}')

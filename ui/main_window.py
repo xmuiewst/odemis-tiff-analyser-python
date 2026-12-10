@@ -41,6 +41,9 @@ ANALYSIS_OPTIONS = [
 ]
 
 
+SLOW_MODES = {'fwhm', 'fwhm_gauss', 'fwhm_lorentz', 'fit_rsquare'}
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -200,14 +203,14 @@ class MainWindow(QMainWindow):
         self.total_map.colormapChanged.connect(lambda key: self._set_colormap('total', key))
         self.total_map.exportRequested.connect(lambda key: self._export('total', key))
         self.total_map.pixelClicked.connect(lambda r, c: self._pick_pixel(r, c, 'total'))
-        self.total_map.roiCornerPicked.connect(lambda r, c: self._on_view_corner(r, c))
+        self.total_map.roiCornerPicked.connect(lambda r, c: self._on_view_corner(r, c, 'total'))
 
         self.roi_map.mappingRequested.connect(lambda key: self._set_mapping('roi', key))
         self.roi_map.fwhmChanged.connect(lambda key: self._set_mapping('roi', key))
         self.roi_map.colormapChanged.connect(lambda key: self._set_colormap('roi', key))
         self.roi_map.exportRequested.connect(lambda key: self._export('roi', key))
         self.roi_map.pixelClicked.connect(lambda r, c: self._pick_pixel(r, c, 'roi'))
-        self.roi_map.roiCornerPicked.connect(lambda r, c: self._roi_corner(r, c))
+        self.roi_map.roiCornerPicked.connect(lambda r, c: self._on_view_corner(r, c, 'roi'))
 
         self.total_spectrum.exportRequested.connect(
             lambda key: self._export_spectrum('total', key))
@@ -335,7 +338,7 @@ class MainWindow(QMainWindow):
 
     def _compute_mapping(self, data, mode: str, band):
         """Run compute_mapping, showing progress for the slow per-pixel fits."""
-        if not is_fwhm_mode(mode):
+        if mode not in SLOW_MODES:
             return compute_mapping(data, mode, band, smooth_window=self.smooth_window)
 
         import time
@@ -466,11 +469,6 @@ class MainWindow(QMainWindow):
             return
 
         average = sub.mean(axis=(0, 1))
-        raw = None
-        if self.data is not None and (self.smooth_window > 1 or self.denoise_mode != 'off'):
-            raw_sub = self.data.spectral_cube[bounds.row_start - 1:bounds.row_end,
-                                              bounds.col_start - 1:bounds.col_end, :]
-            raw = (self.data.wavelengths, raw_sub.astype(np.float64).mean(axis=(0, 1)))
 
         suffix = ''
         if self.smooth_window > 1:
@@ -480,6 +478,12 @@ class MainWindow(QMainWindow):
 
         if self.roi_selected_pixel is None:
             spectrum = average
+            raw = None
+            if self.data is not None and (self.smooth_window > 1 or self.denoise_mode != 'off'):
+                raw_sub = self.data.spectral_cube[bounds.row_start - 1:bounds.row_end,
+                                                  bounds.col_start - 1:bounds.col_end, :]
+                raw = (self.data.wavelengths,
+                       raw_sub.astype(np.float64).mean(axis=(0, 1)))
             caption = f'ROI Average Spectrum{suffix}'
         else:
             local_row, local_col = self.roi_selected_pixel
@@ -487,6 +491,12 @@ class MainWindow(QMainWindow):
             local_col = max(1, min(sub.shape[1], local_col))
             self.roi_selected_pixel = (local_row, local_col)
             spectrum = sub[local_row - 1, local_col - 1, :]
+            raw = None
+            if self.data is not None and (self.smooth_window > 1 or self.denoise_mode != 'off'):
+                raw = (self.data.wavelengths,
+                       self.data.spectral_cube[bounds.row_start - 1 + local_row - 1,
+                                               bounds.col_start - 1 + local_col - 1,
+                                               :].astype(np.float64))
             if self.smooth_window > 1:
                 spectrum = hann_smooth(spectrum, self.smooth_window)
             caption = f'ROI pixel [{local_row}, {local_col}]{suffix}'
@@ -657,11 +667,24 @@ class MainWindow(QMainWindow):
         self.roi_status.setText('ROI: click two opposite corners on the main map')
         self._status('Select ROI: click two opposite corners on the main map.')
 
-    def _on_view_corner(self, row: int, col: int) -> None:
-        if self.picking_mode == 'linescan':
-            self._line_scan_corner(row, col)
-        else:
-            self._roi_corner(row, col)
+    def _on_view_corner(self, row: int, col: int, which: str = 'total') -> None:
+        if self.picking_mode != 'linescan':
+            if which == 'total':
+                self._roi_corner(row, col)
+            return
+
+        if which == 'roi':
+            if len(self.roi_points) != 2:
+                return
+            bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
+                                  self._working_cube().shape[0],
+                                  self._working_cube().shape[1])
+            if not bounds.valid:
+                return
+            row = bounds.row_start + row - 1
+            col = bounds.col_start + col - 1
+
+        self._line_scan_corner(row, col)
 
     def _line_scan_corner(self, row: int, col: int) -> None:
         self.line_scan_points.append((row, col))
@@ -675,6 +698,7 @@ class MainWindow(QMainWindow):
 
         self.picking_mode = 'pixel'
         self.total_map.view.set_pick_mode('pixel')
+        self.roi_map.view.set_pick_mode('pixel')
         self.total_map.view.set_pending_corner(None, None)
 
         start, end = self.line_scan_points
@@ -973,9 +997,10 @@ class MainWindow(QMainWindow):
             self.picking_mode = 'linescan'
             self.line_scan_points = []
             self.total_map.view.set_pick_mode('linescan')
+            self.roi_map.view.set_pick_mode('linescan')
             self.total_map.view.set_pending_corner(None, None)
-            self.roi_status.setText('Line scan: click two points on the main map')
-            self._status('Line scan: click the start and the end point on the main map.')
+            self.roi_status.setText('Line scan: click two points on either map')
+            self._status('Line scan: click the start and the end point on either map.')
 
     def _run_export(self) -> None:
         key = self.export_combo.currentData()
