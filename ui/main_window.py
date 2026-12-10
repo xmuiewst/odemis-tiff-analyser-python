@@ -6,16 +6,16 @@ from pathlib import Path
 
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QGroupBox,
-                             QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                             QPushButton, QSlider, QSplitter, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout,
+                             QGroupBox, QHBoxLayout, QLabel, QMainWindow,
+                             QMessageBox, QProgressDialog, QPushButton, QSlider,
+                             QSplitter, QVBoxLayout, QWidget)
 
 from core.colormaps import COLORMAP_OPTIONS, palette, visible_rgb
 from core.fitting import fit_multi_peak
 from core.geometry import clamp_bounds, crop_cube, line_scan_profile
-from core.mappings import (FWHM_METHODS, MAPPING_MODES, compute_mapping,
-                            is_band_dependent, is_fwhm_mode)
+from core.mappings import (FWHM_METHODS, MAPPING_MODES, OperationCancelled,
+                           compute_mapping, is_band_dependent, is_fwhm_mode)
 from core.processing import (DENOISE_OPTIONS, SMOOTHING_OPTIONS, apply_denoise,
                              denoise_statistics, hann_smooth)
 from core.reader import OdemisError, read_odemis_tiff
@@ -324,13 +324,55 @@ class MainWindow(QMainWindow):
         cube = self._working_cube()
         cropped = self._with_cube(self.data, cube)
 
-        values, info = compute_mapping(cropped, mode, self._band(),
-                                       smooth_window=self.smooth_window)
+        result = self._compute_mapping(cropped, mode, self._band())
+        if result is None:
+            return
+        values, info = result
 
         self._apply_map(self.total_map, values, info, self.total_colormap, mode)
         self.total_map.set_active_mapping(self.total_mapping)
         self.total_map.set_fwhm_method(self.total_fwhm)
 
+    def _compute_mapping(self, data, mode: str, band):
+        """Run compute_mapping, showing progress for the slow per-pixel fits."""
+        if not is_fwhm_mode(mode):
+            return compute_mapping(data, mode, band, smooth_window=self.smooth_window)
+
+        import time
+
+        dialog = QProgressDialog('Preparing FWHM fit...', 'Cancel', 0, 100, self)
+        dialog.setWindowTitle('FWHM mapping')
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(250)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+
+        started = time.perf_counter()
+
+        def progress(done: int, total: int) -> bool:
+            dialog.setMaximum(total)
+            dialog.setValue(done)
+            elapsed = time.perf_counter() - started
+            if done > 2:
+                remaining = elapsed / done * (total - done)
+                text = (f'Fitting {mode}: {done}/{total} rows\n'
+                        f'{elapsed:.0f} s elapsed, about {remaining:.0f} s left')
+            else:
+                text = f'Fitting {mode}: {done}/{total} rows'
+            dialog.setLabelText(text)
+            QApplication.processEvents()
+            return dialog.wasCanceled()
+
+        try:
+            return compute_mapping(data, mode, band,
+                                   smooth_window=self.smooth_window,
+                                   progress=progress)
+        except OperationCancelled:
+            self._status('FWHM mapping cancelled.')
+            return None
+        finally:
+            dialog.close()
     def _sem_colormap(self) -> str:
         """Visible-light ramps encode wavelength, so they cannot map grayscale data.
 
@@ -404,8 +446,10 @@ class MainWindow(QMainWindow):
         cropped.wavelengths = self.data.wavelengths
 
         mode = self.roi_fwhm if is_fwhm_mode(self.roi_mapping) else self.roi_mapping
-        values, info = compute_mapping(cropped, mode, self._band(),
-                                       smooth_window=self.smooth_window)
+        result = self._compute_mapping(cropped, mode, self._band())
+        if result is None:
+            return
+        values, info = result
 
         self._apply_map(self.roi_map, values, info, self.roi_colormap, mode)
         self.roi_map.set_active_mapping(self.roi_mapping)
@@ -415,20 +459,18 @@ class MainWindow(QMainWindow):
         self._render_roi_spectrum(bounds)
 
     def _render_roi_spectrum(self, bounds) -> None:
+        """Average over the ROI, or one pixel inside it when one is selected."""
         cube = self._working_cube()
         sub = crop_cube(cube, bounds).astype(np.float64)
         if sub.size == 0:
             return
 
-        mean_spectrum = sub.mean(axis=(0, 1))
+        average = sub.mean(axis=(0, 1))
         raw = None
         if self.data is not None and (self.smooth_window > 1 or self.denoise_mode != 'off'):
             raw_sub = self.data.spectral_cube[bounds.row_start - 1:bounds.row_end,
                                               bounds.col_start - 1:bounds.col_end, :]
             raw = (self.data.wavelengths, raw_sub.astype(np.float64).mean(axis=(0, 1)))
-
-        if self.smooth_window > 1:
-            mean_spectrum = hann_smooth(mean_spectrum, self.smooth_window)
 
         suffix = ''
         if self.smooth_window > 1:
@@ -436,8 +478,21 @@ class MainWindow(QMainWindow):
         if self.denoise_mode != 'off':
             suffix += ' | denoised'
 
-        self.roi_spectrum.set_spectrum(self.data.wavelengths, mean_spectrum, raw,
-                                       caption=f'ROI Average Spectrum{suffix}')
+        if self.roi_selected_pixel is None:
+            spectrum = average
+            caption = f'ROI Average Spectrum{suffix}'
+        else:
+            local_row, local_col = self.roi_selected_pixel
+            local_row = max(1, min(sub.shape[0], local_row))
+            local_col = max(1, min(sub.shape[1], local_col))
+            self.roi_selected_pixel = (local_row, local_col)
+            spectrum = sub[local_row - 1, local_col - 1, :]
+            if self.smooth_window > 1:
+                spectrum = hann_smooth(spectrum, self.smooth_window)
+            caption = f'ROI pixel [{local_row}, {local_col}]{suffix}'
+
+        self.roi_spectrum.set_spectrum(self.data.wavelengths, spectrum, raw,
+                                       caption=caption)
 
     def _render_point_spectrum(self) -> None:
         if self.data is None:
@@ -467,19 +522,6 @@ class MainWindow(QMainWindow):
         self.total_spectrum.set_spectrum(self.data.wavelengths, spectrum, raw,
                                          caption=f'Spectrum at pixel [{row}, {col}]{suffix}')
         self.total_map.view.set_marker(row, col)
-
-        if len(self.roi_points) == 2:
-            bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
-                                  self._working_cube().shape[0],
-                                  self._working_cube().shape[1])
-            if bounds.valid and (bounds.row_start <= row <= bounds.row_end and
-                                 bounds.col_start <= col <= bounds.col_end):
-                self.roi_map.view.set_marker(row - bounds.row_start + 1,
-                                             col - bounds.col_start + 1)
-            else:
-                self.roi_map.view.set_marker(None, None)
-        else:
-            self.roi_map.view.set_marker(None, None)
 
     def _with_cube(self, data, cube):
         clone = type(data)(**{**data.__dict__})
@@ -568,15 +610,33 @@ class MainWindow(QMainWindow):
             self._render_roi()
 
     def _pick_pixel(self, row: int, col: int, which: str) -> None:
+        """The two maps keep independent selections and independent spectra."""
         if self.data is None:
             return
-        if which == 'roi' and len(self.roi_points) == 2:
+
+        cube = self._working_cube()
+
+        if which == 'roi':
+            if len(self.roi_points) != 2:
+                return
             bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
-                                  self._working_cube().shape[0],
-                                  self._working_cube().shape[1])
-            if bounds.valid:
-                row = bounds.row_start + row - 1
-                col = bounds.col_start + col - 1
+                                  cube.shape[0], cube.shape[1])
+            if not bounds.valid:
+                return
+            row = max(1, min(bounds.rows, row))
+            col = max(1, min(bounds.cols, col))
+
+            self.roi_selected_pixel = (row, col)
+            self.roi_map.view.set_marker(row, col)
+            self._render_roi_spectrum(bounds)
+
+            global_row = bounds.row_start + row - 1
+            global_col = bounds.col_start + col - 1
+            self._status(f'ROI pixel [{row}, {col}] -> image [{global_row}, {global_col}]')
+            return
+
+        row = max(1, min(cube.shape[0], row))
+        col = max(1, min(cube.shape[1], col))
         self.selected_pixel = (row, col)
         self._render_point_spectrum()
         self._update_metrics()
@@ -650,6 +710,8 @@ class MainWindow(QMainWindow):
             self.roi_status.setText('ROI: invalid, please reselect')
             return
 
+        self.roi_selected_pixel = None
+        self.roi_map.view.set_marker(None, None)
         self.roi_status.setText(f'ROI: {bounds.rows} x {bounds.cols} px')
         self.total_map.view.set_roi(bounds)
         self._render_roi()

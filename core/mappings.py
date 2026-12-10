@@ -78,9 +78,14 @@ def half_max_width(x: np.ndarray, y: np.ndarray) -> float:
     return float(width) if np.isfinite(width) and width > 0 else 0.0
 
 
+class OperationCancelled(Exception):
+    """Raised when the caller cancels a long per-pixel pass."""
+
+
 def _per_pixel(x: np.ndarray, cube: np.ndarray,
                compute: Callable[[np.ndarray], float],
-               smooth_window: int = 1) -> np.ndarray:
+               smooth_window: int = 1,
+               progress: Callable[[int, int], bool] | None = None) -> np.ndarray:
     rows, cols, _ = cube.shape
     out = np.zeros((rows, cols), dtype=float)
 
@@ -99,12 +104,17 @@ def _per_pixel(x: np.ndarray, cube: np.ndarray,
                 spectrum = np.convolve(spectrum, kernel, mode='same')
             out[i, j] = compute(spectrum)
 
+        if progress is not None and progress(i + 1, rows):
+            raise OperationCancelled('Mapping cancelled by user')
+
     return out
 
 
 def compute_mapping(data, mode: str, band: tuple[float, float] | None = None,
                     ratio_bands: tuple[tuple[float, float], tuple[float, float]] | None = None,
-                    smooth_window: int = 1) -> tuple[np.ndarray, MappingInfo]:
+                    smooth_window: int = 1,
+                    progress: Callable[[int, int], bool] | None = None,
+                    ) -> tuple[np.ndarray, MappingInfo]:
     """One mapping over the whole cube."""
     x = np.asarray(data.wavelengths, dtype=float)
     cube = data.spectral_cube
@@ -164,7 +174,8 @@ def compute_mapping(data, mode: str, band: tuple[float, float] | None = None,
 
     if mode in ('fwhm', 'fwhm_gauss', 'fwhm_lorentz'):
         if mode == 'fwhm':
-            values = _per_pixel(x, cube, lambda s: half_max_width(x, s), smooth_window)
+            values = _per_pixel(x, cube, lambda s: half_max_width(x, s),
+                                smooth_window, progress)
             return values, MappingInfo('fwhm', 'FWHM (half-maximum)', 'nm')
 
         model = 'gaussian' if mode == 'fwhm_gauss' else 'lorentzian'
@@ -173,7 +184,7 @@ def compute_mapping(data, mode: str, band: tuple[float, float] | None = None,
             fit = nonlinear_spectrum_fit(x, spectrum, model)
             return fit.fwhm if fit.valid else 0.0
 
-        values = _per_pixel(x, cube, compute, smooth_window)
+        values = _per_pixel(x, cube, compute, smooth_window, progress)
         label = 'FWHM (Gaussian fit)' if model == 'gaussian' else 'FWHM (Lorentzian fit)'
         return values, MappingInfo('fwhm_fit', label, 'nm')
 
