@@ -693,6 +693,8 @@ class MainWindow(QMainWindow):
 
         if len(self.line_scan_points) == 1:
             self.total_map.view.set_pending_corner(row, col)
+            self.total_map.view.set_scan_line((row, col))
+            self.roi_map.view.set_scan_line(self._to_roi_point(row, col))
             self._status('Line scan: start (' + str(row) + ', ' + str(col) + '). Click the end point.')
             return
 
@@ -704,6 +706,11 @@ class MainWindow(QMainWindow):
         start, end = self.line_scan_points
         self.line_scan_points = []
 
+        self.total_map.view.set_pending_corner(None, None)
+        self.total_map.view.set_scan_line(start, end)
+        self.roi_map.view.set_scan_line(self._to_roi_point(*start),
+                                        self._to_roi_point(*end))
+
         try:
             profile = line_scan_profile(self.data, start, end, samples=200)
         except Exception as error:
@@ -713,6 +720,20 @@ class MainWindow(QMainWindow):
         self._status('Line scan ' + str(start) + ' -> ' + str(end) +
                      ': length ' + format(profile['length'], '.1f') + ' nm')
         LineScanDialog(profile, self).exec()
+
+    def _to_roi_point(self, row: int, col: int):
+        """Image coordinates to ROI-local coordinates, or None when outside."""
+        if len(self.roi_points) != 2:
+            return None
+        cube = self._working_cube()
+        bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
+                              cube.shape[0], cube.shape[1])
+        if not bounds.valid:
+            return None
+        if not (bounds.row_start <= row <= bounds.row_end and
+                bounds.col_start <= col <= bounds.col_end):
+            return None
+        return (row - bounds.row_start + 1, col - bounds.col_start + 1)
 
     def _roi_corner(self, row: int, col: int) -> None:
         self.roi_points.append((row, col))
@@ -996,6 +1017,8 @@ class MainWindow(QMainWindow):
                 return
             self.picking_mode = 'linescan'
             self.line_scan_points = []
+            self.total_map.view.set_scan_line(None)
+            self.roi_map.view.set_scan_line(None)
             self.total_map.view.set_pick_mode('linescan')
             self.roi_map.view.set_pick_mode('linescan')
             self.total_map.view.set_pending_corner(None, None)

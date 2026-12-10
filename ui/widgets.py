@@ -76,6 +76,7 @@ class ImageView(QWidget):
         self._vmax = 1.0
         self._colormap = 'gray'
         self._show_bar = True
+        self._scan_line = None
 
         self._label = QLabel()
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -95,6 +96,7 @@ class ImageView(QWidget):
         self._marker = None
         self._roi = None
         self._pending_corner = None
+        self._scan_line = None
         self._label.clear()
 
     def set_roi(self, bounds) -> None:
@@ -110,6 +112,16 @@ class ImageView(QWidget):
 
     def set_pending_corner(self, row: int | None, col: int | None) -> None:
         self._pending_corner = None if row is None else (row, col)
+        self._redraw()
+
+    def set_scan_line(self, start=None, end=None) -> None:
+        """Show the line-scan path; pass None to clear it."""
+        if start is None:
+            self._scan_line = None
+        elif end is None:
+            self._scan_line = (start, start)
+        else:
+            self._scan_line = (start, end)
         self._redraw()
 
     def set_marker(self, row: int | None, col: int | None) -> None:
@@ -200,6 +212,25 @@ class ImageView(QWidget):
             pen.setWidth(2)
             painter.setPen(pen)
             painter.drawEllipse(int(centre.x() - 5), int(centre.y() - 5), 10, 10)
+
+        if self._scan_line is not None:
+            start, end = self._scan_line
+            p0 = to_screen(start[0], start[1])
+            p1 = to_screen(end[0], end[1])
+
+            if start != end:
+                pen = QPen(QColor('#8be9fd'))
+                pen.setWidth(2)
+                pen.setStyle(Qt.PenStyle.SolidLine)
+                painter.setPen(pen)
+                painter.drawLine(int(p0.x()), int(p0.y()), int(p1.x()), int(p1.y()))
+
+            pen = QPen(QColor('#8be9fd'))
+            pen.setWidth(2)
+            painter.setPen(pen)
+            for point in {start, end}:
+                centre = to_screen(point[0], point[1])
+                painter.drawEllipse(int(centre.x() - 5), int(centre.y() - 5), 10, 10)
 
         if self._marker is not None:
             row, col = self._marker
