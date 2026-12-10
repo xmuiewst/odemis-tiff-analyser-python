@@ -186,6 +186,10 @@ def parse_instrument_block(xml_text: str) -> str:
 
 
 def parse_extra_settings(xml_text: str) -> str:
+    """ODEMIS writes ExtraSettings as an element holding a JSON document."""
+    match = re.search(r'<ExtraSettings>(.*?)</ExtraSettings>', xml_text, re.S)
+    if match:
+        return match.group(1).strip()
     match = re.search(r'ExtraSettings="([^"]*)"', xml_text)
     return match.group(1) if match else ''
 

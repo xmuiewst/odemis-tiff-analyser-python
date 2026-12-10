@@ -1,8 +1,8 @@
 # odemis-tiff-analyser-python
 
-Python 重写版：读取、浏览、分析并回写 **ODEMIS / Delmic SPARC** 阴极发光（CL）光谱 TIFF。
+读取、浏览、分析并回写 **ODEMIS / Delmic SPARC** 阴极发光（CL）光谱 TIFF 的桌面工具。
 
-A Python rewrite of [odemis-tiff-analyser-matlab](https://github.com/xmuiewst/odemis-tiff-analyser-matlab)，功能与 MATLAB 版一致，界面改用 PyQt6。
+A desktop tool for reading, exploring, analysing and writing back ODEMIS / Delmic SPARC cathodoluminescence spectral TIFF files.
 
 [中文文档](#中文文档) · [English](#english)
 
@@ -21,7 +21,7 @@ A Python rewrite of [odemis-tiff-analyser-matlab](https://github.com/xmuiewst/od
 
 ODEMIS 把一次 CL 采集写成多页 OME-TIFF：一张合成预览图、一张 SEM 巡视图、一张并发图，然后每个波长 bin 一页。**波长轴不在普通 TIFF 标签里**，而在第 0 页 `ImageDescription` 的 OME-XML 中，以每个 `Channel` 一个 `EmissionWavelength` 的形式存放。
 
-本工具做的事情与 MATLAB 版完全一致：
+本工具做的事情：
 
 1. 解析该结构并还原波长轴（含非均匀 bin 间距）
 2. 逐像素映射分析（7 种映射 + 3 种半高宽算法）
@@ -244,13 +244,15 @@ PCA 4 comp (99.82% var): mean 9.70 counts, max 1618, 92.8% samples altered
 | ODEMIS 兼容 | **是** | 否 |
 | 保留 SEM 图层 | 是 | 否 |
 
+写出的 OME-TIFF 与源文件同构：4 个 TIFF 序列、`SubFileType`、LZW 压缩、每通道 `EmissionWavelength`、`TiffData` 的 `FirstC` 映射、`Plane`、`Channel` 内的 `Filter` 与 `DetectorSettings`，以及原样的 `ExtraSettings` 采集参数。
+
 导出下拉执行后自动回到占位项，所以**可以连续重复导出同一格式**。
 
 实测（6kV，31×31 ROI）：
 
 ```
-Cropped : 1024 页, 2.30 MB, 重新导入后数据完全一致
-ODEMIS  : 1027 页, 12.36 MB, 4 个 Image, 1024 个 EmissionWavelength
+Cropped : 1024 页, 1.67 MB, 重新导入后数据完全一致
+ODEMIS  : 1027 页, 7.59 MB, 4 个 Image, 1024 个 EmissionWavelength
 ```
 
 ### 11. 特殊数据
@@ -277,17 +279,7 @@ ODEMIS  : 1027 页, 12.36 MB, 4 个 Image, 1024 个 EmissionWavelength
 7. AR 的通道号不是波长
 8. 平滑只在 `FWHM` 上看得出来
 
-### 14. 与 MATLAB 版对照
-
-| MATLAB | Python |
-| --- | --- |
-| `Odemis_Tiff_Analyser.m` | `app.py` |
-| `+odemis/` 包（135 个函数） | `core/`（8 个模块）+ `ui/`（7 个模块） |
-| `uifigure` + `uigridlayout` | PyQt6 + QSplitter / QGridLayout |
-| 默认浅色 | 深色主题（沿用参考采集程序） |
-| `fminsearch` 可分离最小二乘 | 纯 numpy 闭式解 + 坐标下降 |
-
-### 15. 无界面调用
+### 14. 无界面调用
 
 ```python
 from core.reader import read_odemis_tiff
@@ -305,11 +297,9 @@ cube, label, explained = apply_denoise(data.spectral_cube, 'pca4')
 write_cropped_tiff('roi.tif', data.spectral_cube[10:40, 10:40], data.wavelengths)
 ```
 
-### 16. 许可
+### 15. 许可
 
 MIT，见 [LICENSE](LICENSE)。
-
-作者：Sentong Wang，厦门大学。
 
 ---
 <a id="english"></a>
@@ -317,7 +307,7 @@ MIT，见 [LICENSE](LICENSE)。
 
 ### What this is
 
-A Python rewrite of the MATLAB ODEMIS CL spectral TIFF analyser. It reads the multi-page OME-TIFF stack, recovers the wavelength axis from the per-channel `EmissionWavelength` entries in the page-0 OME-XML, and offers the same analysis features as the MATLAB release.
+It reads the multi-page OME-TIFF stack, recovers the wavelength axis from the per-channel `EmissionWavelength` entries in the page-0 OME-XML, and turns it into per-pixel maps, fitted spectra and ODEMIS-compatible exports.
 
 ### Setup
 
@@ -500,11 +490,13 @@ Right column `Analysis` -> `Trend / fit panel` -> `Open`.
 | ODEMIS compatible | **yes** | no |
 | Keeps SEM layers | yes | no |
 
+The ODEMIS export reproduces the source layout: four TIFF series, `SubFileType` on the preview page, LZW compression, one `EmissionWavelength` per channel, `FirstC` mapping in `TiffData`, `Plane` entries, `Filter` and `DetectorSettings` inside each channel, and the original `ExtraSettings` acquisition parameters.
+
 The dropdown resets to the placeholder after each action, so **the same format can be exported repeatedly**.
 
 ```
-Cropped : 1024 pages, 2.30 MB, re-imports with identical pixel data
-ODEMIS  : 1027 pages, 12.36 MB, 4 Image elements, 1024 EmissionWavelength
+Cropped : 1024 pages, 1.67 MB, re-imports with identical pixel data
+ODEMIS  : 1027 pages, 7.59 MB, 4 Image elements, 1024 EmissionWavelength
 ```
 
 ### Special data
@@ -530,16 +522,6 @@ ODEMIS  : 1027 pages, 12.36 MB, 4 Image elements, 1024 EmissionWavelength
 6. PCA denoising changes quantitative values; switch it off before comparing.
 7. The AR channel index is not a wavelength.
 8. Smoothing only shows up on `FWHM`.
-
-### Mapping to the MATLAB release
-
-| MATLAB | Python |
-| --- | --- |
-| `Odemis_Tiff_Analyser.m` | `app.py` |
-| `+odemis/` package (135 functions) | `core/` (8 modules) + `ui/` (7 modules) |
-| `uifigure` + `uigridlayout` | PyQt6 + QSplitter / QGridLayout |
-| Light theme | Dark theme, matching the reference acquisition app |
-| `fminsearch` separable least squares | numpy closed-form solve + coordinate descent |
 
 ### Headless use
 
@@ -568,5 +550,3 @@ write_cropped_tiff('roi.tif', data.spectral_cube[10:40, 10:40], data.wavelengths
 ### License
 
 MIT, see [LICENSE](LICENSE).
-
-Author: Sentong Wang, Xiamen University.
