@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QGroupBox,
 
 from core.colormaps import COLORMAP_OPTIONS, palette, visible_rgb
 from core.fitting import fit_multi_peak
-from core.geometry import clamp_bounds, crop_cube
+from core.geometry import clamp_bounds, crop_cube, line_scan_profile
 from core.mappings import (FWHM_METHODS, MAPPING_MODES, compute_mapping,
                             is_band_dependent, is_fwhm_mode)
 from core.processing import (DENOISE_OPTIONS, SMOOTHING_OPTIONS, apply_denoise,
@@ -21,6 +21,7 @@ from core.processing import (DENOISE_OPTIONS, SMOOTHING_OPTIONS, apply_denoise,
 from core.reader import OdemisError, read_odemis_tiff
 from core.writer import write_cropped_tiff, write_full_odemis_tiff
 
+from .result_dialogs import LineScanDialog, RoiAverageDialog
 from .map_panel import MapPanel
 from .spectrum_panel import SpectrumPanel
 from .trend_dialog import TrendDialog
@@ -199,7 +200,7 @@ class MainWindow(QMainWindow):
         self.total_map.colormapChanged.connect(lambda key: self._set_colormap('total', key))
         self.total_map.exportRequested.connect(lambda key: self._export('total', key))
         self.total_map.pixelClicked.connect(lambda r, c: self._pick_pixel(r, c, 'total'))
-        self.total_map.roiCornerPicked.connect(lambda r, c: self._roi_corner(r, c))
+        self.total_map.roiCornerPicked.connect(lambda r, c: self._on_view_corner(r, c))
 
         self.roi_map.mappingRequested.connect(lambda key: self._set_mapping('roi', key))
         self.roi_map.fwhmChanged.connect(lambda key: self._set_mapping('roi', key))
@@ -353,7 +354,7 @@ class MainWindow(QMainWindow):
         if layer == 'composited' and self.data.preview_image is not None:
             preview = self.data.preview_image
             if preview.ndim == 3:
-                self.total_map.view.set_image(preview, rgb=True)
+                self.total_map.view.set_image(preview)
             else:
                 self._show_scalar(self.total_map, preview, 'gray',
                                   'Composited Preview', '')
@@ -389,7 +390,7 @@ class MainWindow(QMainWindow):
         self._apply_map(self.roi_map, values, info, self.roi_colormap, mode)
         self.roi_map.set_active_mapping(self.roi_mapping)
         self.roi_map.set_fwhm_method(self.roi_fwhm)
-        self.roi_map.view.set_roi(bounds)
+        self.roi_map.view.set_roi(None)
 
         self._render_roi_spectrum(bounds)
 
@@ -447,6 +448,19 @@ class MainWindow(QMainWindow):
                                          caption=f'Spectrum at pixel [{row}, {col}]{suffix}')
         self.total_map.view.set_marker(row, col)
 
+        if len(self.roi_points) == 2:
+            bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
+                                  self._working_cube().shape[0],
+                                  self._working_cube().shape[1])
+            if bounds.valid and (bounds.row_start <= row <= bounds.row_end and
+                                 bounds.col_start <= col <= bounds.col_end):
+                self.roi_map.view.set_marker(row - bounds.row_start + 1,
+                                             col - bounds.col_start + 1)
+            else:
+                self.roi_map.view.set_marker(None, None)
+        else:
+            self.roi_map.view.set_marker(None, None)
+
     def _with_cube(self, data, cube):
         clone = type(data)(**{**data.__dict__})
         clone.spectral_cube = cube
@@ -456,7 +470,7 @@ class MainWindow(QMainWindow):
                    mode: str) -> None:
         if colormap == 'visible' and info.kind == 'peak_wl' and self.data.axis_is_wavelength:
             rgb, counts = visible_rgb(values)
-            panel.view.set_image(rgb, rgb=True)
+            panel.view.set_image(rgb)
             caption = info.label
             if counts['uv'] or counts['ir']:
                 caption += f" | out of 380-780 nm: {counts['uv']} UV px, {counts['ir']} IR px"
@@ -472,7 +486,7 @@ class MainWindow(QMainWindow):
 
     def _show_scalar(self, panel: MapPanel, values: np.ndarray, colormap: str,
                      caption: str, units: str) -> None:
-        panel.view.set_image(values, rgb=False)
+        panel.view.set_image(values, colormap)
         panel.set_caption(caption)
         panel.set_colormap(colormap)
 
@@ -545,17 +559,53 @@ class MainWindow(QMainWindow):
         self.roi_status.setText('ROI: click two opposite corners on the main map')
         self._status('Select ROI: click two opposite corners on the main map.')
 
+    def _on_view_corner(self, row: int, col: int) -> None:
+        if self.picking_mode == 'linescan':
+            self._line_scan_corner(row, col)
+        else:
+            self._roi_corner(row, col)
+
+    def _line_scan_corner(self, row: int, col: int) -> None:
+        self.line_scan_points.append((row, col))
+        if len(self.line_scan_points) > 2:
+            self.line_scan_points = self.line_scan_points[-2:]
+
+        if len(self.line_scan_points) == 1:
+            self.total_map.view.set_pending_corner(row, col)
+            self._status('Line scan: start (' + str(row) + ', ' + str(col) + '). Click the end point.')
+            return
+
+        self.picking_mode = 'pixel'
+        self.total_map.view.set_pick_mode('pixel')
+        self.total_map.view.set_pending_corner(None, None)
+
+        start, end = self.line_scan_points
+        self.line_scan_points = []
+
+        try:
+            profile = line_scan_profile(self.data, start, end, samples=200)
+        except Exception as error:
+            QMessageBox.warning(self, 'Line scan failed', str(error))
+            return
+
+        self._status('Line scan ' + str(start) + ' -> ' + str(end) +
+                     ': length ' + format(profile['length'], '.1f') + ' nm')
+        LineScanDialog(profile, self).exec()
+
     def _roi_corner(self, row: int, col: int) -> None:
         self.roi_points.append((row, col))
         if len(self.roi_points) > 2:
             self.roi_points = self.roi_points[-2:]
 
         if len(self.roi_points) == 1:
+            self.total_map.view.set_pending_corner(row, col)
             self.roi_status.setText(f'ROI: first corner ({row}, {col}) - click the opposite corner')
+            self._status(f'First corner ({row}, {col}). Click the opposite corner.')
             return
 
         self.picking_mode = 'pixel'
         self.total_map.view.set_pick_mode('pixel')
+        self.total_map.view.set_pending_corner(None, None)
         bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
                               self._working_cube().shape[0], self._working_cube().shape[1])
         if not bounds.valid:
@@ -785,6 +835,20 @@ class MainWindow(QMainWindow):
             cube = self._working_cube()
             bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
                                   cube.shape[0], cube.shape[1])
+            if not bounds.valid:
+                QMessageBox.warning(self, 'Invalid ROI', 'The ROI lies outside the image.')
+                return
+            sub = crop_cube(cube, bounds).astype(np.float64)
+            mean_spectrum = sub.mean(axis=(0, 1))
+            min_spectrum = sub.min(axis=(0, 1))
+            max_spectrum = sub.max(axis=(0, 1))
+            RoiAverageDialog(self.data.wavelengths, mean_spectrum,
+                             min_spectrum, max_spectrum, bounds,
+                             self.data.axis_label, self).exec()
+            return
+            cube = self._working_cube()
+            bounds = clamp_bounds(self.roi_points[0], self.roi_points[1],
+                                  cube.shape[0], cube.shape[1])
             sub = crop_cube(cube, bounds).astype(np.float64)
             mean_spectrum = sub.mean(axis=(0, 1))
             fit = fit_multi_peak(self.data.wavelengths, mean_spectrum, 'gaussian', 4)
@@ -804,13 +868,14 @@ class MainWindow(QMainWindow):
 
         if key == 'linescan':
             if self.data is None:
+                QMessageBox.information(self, 'No data', 'Import a TIFF file first.')
                 return
-            QMessageBox.information(
-                self, 'Line scan',
-                'Line scan: shift-click two pixels on the main map.'
-
-                '\n\nThis build samples the line between the current pixel '
-                'and the ROI centre.')
+            self.picking_mode = 'linescan'
+            self.line_scan_points = []
+            self.total_map.view.set_pick_mode('linescan')
+            self.total_map.view.set_pending_corner(None, None)
+            self.roi_status.setText('Line scan: click two points on the main map')
+            self._status('Line scan: click the start and the end point on the main map.')
 
     def _run_export(self) -> None:
         key = self.export_combo.currentData()
