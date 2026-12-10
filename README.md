@@ -320,7 +320,38 @@ cube, label, explained = apply_denoise(data.spectral_cube, 'pca4')
 write_cropped_tiff('roi.tif', data.spectral_cube[10:40, 10:40], data.wavelengths)
 ```
 
-### 15. 许可
+
+### 15. 参数速查
+
+界面上所有可调项，以及它们真正影响什么。
+
+| 参数 | 位置 | 取值范围 | 含义 | 默认 |
+| --- | --- | --- | --- | --- |
+| Min / Max WL | 右侧双滑块 | 数据实际波长范围 | `Intensity` 与 `Ratio` 的积分区间；其它映射不受影响 | 全波段 |
+| 映射模式 | 图下方 7 个按钮 | 7 种 | 见第 4 节 | `Intensity` |
+| FWHM 算法 | 图下方下拉 | `Half-max` / `Gaussian` / `Lorentzian` | 见第 5 节 | `Half-max` |
+| 颜色轴 | 图下方下拉 | 8 种 | 见第 6 节 | `Parula` |
+| 显示模式 | 右侧下拉 | CL band / SEM Survey / SEM Concurrent / Composited / 对应 | 主图显示哪一层 | CL band |
+| 平滑窗口 | 右侧 Smoothing | Off / 3 / 5 / 9 / 15 / 25 pt | Hann 窗长度，作用于**显示曲线**与 **FWHM、R2 的逐像素拟合** | Off |
+| 降噪方式 | 右侧 Denoise | Off / SG 5 / SG 9 / PCA 2–6 | 作用于整个工作副本 | Off |
+| 趋势拟合类型 | 趋势面板 | Varshni / Arrhenius / Linear / Quadratic / Power | 见第 9 节 | Varshni |
+
+**以下是代码里的固定阈值**（改需要动源码）：
+
+| 常量 | 值 | 位置 | 含义 |
+| --- | --- | --- | --- |
+| `MIN_RSQUARE` | 0.4 | `core/fitting.py` | 单峰拟合 R² 低于此值判为无效，图上显示 0 |
+| `MAX_WIDTH_FRACTION` | 0.5 | `core/fitting.py` | 拟合宽度超过光谱窗口的此比例即判为无效，防止把噪声拟合成宽包 |
+| 多峰上限 | 4 | `core/fitting.py` | BIC 搜索的最大峰数 |
+| 峰间距下限 | 窗口 2.5% | `core/fitting.py` | 间距小于此值的两个峰判为冗余，合并 |
+| UV / IR 端带 | 380 / 780 nm | `core/colormaps.py` | 可见光色图的边界，内外使用不同色带 |
+
+**三个常被忽略的取值影响**：
+
+1. **平滑窗口越大，窄峰被压得越狠**。光谱只有 1024 点、跨度约 430 nm，25 pt 相当于 10 nm 的窗，足以把 380 nm 那个半高宽 18 nm 的峰削掉一半。看包络趋势用 15–25 pt，量峰位和峰宽请用 3–9 pt。
+2. **PCA 分量越少越平滑，但可能吃掉真实弱峰**。4 分量通常保留 99.8% 方差，是安全起点；2 分量适合信噪比极差的数据，但会让双峰结构塌成一个。
+3. **波段滑块只对两个映射生效**。`Intensity` 和 `Ratio` 会跟着变，其余五个永远用全波段。所以拖滑块时看到其它图不动是正常的。
+### 16. 许可
 
 MIT，见 [LICENSE](LICENSE)。
 
@@ -570,6 +601,37 @@ write_cropped_tiff('roi.tif', data.spectral_cube[10:40, 10:40], data.wavelengths
 - Fitting is pure numpy (closed-form linear solve plus coordinate descent) rather than a scipy optimiser, which keeps it fast and avoids the native crashes seen with the conda MKL build of numpy.
 - Angle-resolved files carry no wavelength calibration, so the channel index is used and labelled as such. No wavelength axis is ever invented.
 
+
+### Parameter reference
+
+Every control in the interface and what it actually changes.
+
+| Parameter | Location | Range | Meaning | Default |
+| --- | --- | --- | --- | --- |
+| Min / Max WL | Right-hand sliders | The wavelengths present in the file | Integration window for `Intensity` and `Ratio`; the other mappings ignore it | Full range |
+| Mapping | Seven buttons under each map | Seven modes | See the mapping table | `Intensity` |
+| FWHM algorithm | Dropdown under each map | `Half-max` / `Gaussian` / `Lorentzian` | See the FWHM table | `Half-max` |
+| Colour axis | Dropdown under each map | Eight palettes | See the colormap table | `Parula` |
+| Display mode | Right column | CL band / SEM Survey / SEM Concurrent / Composited | Which layer the main map shows | CL band |
+| Smoothing | Right column | Off / 3 / 5 / 9 / 15 / 25 pt | Hann window length, applied to the **drawn curve** and to the per-pixel **FWHM and R2 fits** | Off |
+| Denoise | Right column | Off / SG 5 / SG 9 / PCA 2-6 | Applied to the whole working copy | Off |
+| Trend model | Trend panel | Varshni / Arrhenius / Linear / Quadratic / Power | See the trend table | Varshni |
+
+**Fixed thresholds in the source** (changing them means editing code):
+
+| Constant | Value | File | Meaning |
+| --- | --- | --- | --- |
+| `MIN_RSQUARE` | 0.4 | `core/fitting.py` | A single-peak fit below this R2 is reported as invalid and drawn as zero |
+| `MAX_WIDTH_FRACTION` | 0.5 | `core/fitting.py` | A fitted width above this fraction of the spectral window is rejected, so noise cannot pass as a broad band |
+| Peak ceiling | 4 | `core/fitting.py` | Upper bound searched by BIC |
+| Peak separation | 2.5 % of window | `core/fitting.py` | Peaks closer than this are treated as one feature |
+| UV / IR bands | 380 / 780 nm | `core/colormaps.py` | Boundaries of the visible ramp; outside them the end bands apply |
+
+**Three settings that are easy to misjudge**:
+
+1. **A wider smoothing window flattens narrow peaks.** The spectrum holds 1024 points across roughly 430 nm, so 25 pt spans about 10 nm, enough to halve the 380 nm feature that is only 18 nm wide. Use 15-25 pt to read an envelope, 3-9 pt when peak position or width matters.
+2. **Fewer PCA components means smoother but can swallow real weak peaks.** Four components usually retain 99.8 % of the variance and is a safe starting point; two suits very noisy data but can collapse a two-peak structure into one.
+3. **The band sliders only affect two mappings.** `Intensity` and `Ratio` follow them; the other five always use the full spectrum, so those maps not moving is expected.
 ### License
 
 MIT, see [LICENSE](LICENSE).

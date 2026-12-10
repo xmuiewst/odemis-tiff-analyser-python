@@ -1,5 +1,3 @@
-"""Core algorithms for ODEMIS CL spectral data."""
-
 from .reader import (
     OdemisData,
     OdemisError,
@@ -23,7 +21,6 @@ from .fitting import (
     fit_multi_peak,
     nonlinear_spectrum_fit,
 )
-
 __all__ = [
     'OdemisData',
     'OdemisError',

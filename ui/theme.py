@@ -1,7 +1,4 @@
-"""Dark theme shared with the reference acquisition app."""
-
 from __future__ import annotations
-
 APP_STYLESHEET = r"""
 QMainWindow, QWidget {
     background: #0f141b;
@@ -80,18 +77,14 @@ QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; border: 1p
 QCheckBox::indicator:checked { background: #2e7dff; border-color: #2e7dff; }
 """
 
-
 PLOT_BACKGROUND = '#121922'
 PLOT_FOREGROUND = '#dce5ee'
 PLOT_GRID = '#273241'
 PLOT_ACCENT = '#4c8dff'
 PLOT_RAW = '#8c98a6'
 
-
 def apply_dark_plot_style() -> None:
-    """Make matplotlib blend into the dark theme."""
     import matplotlib
-
     matplotlib.rcParams.update({
         'figure.facecolor': PLOT_BACKGROUND,
         'axes.facecolor': PLOT_BACKGROUND,
