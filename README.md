@@ -301,7 +301,7 @@ ODEMIS  : 1027 页, 7.59 MB, 4 个 Image, 1024 个 EmissionWavelength
 
 ### 13. 常见坑
 
-1. 漏装 `imagecodecs` 会报 `requires the 'imagecodecs' package`
+1. 漏装 `imagecodecs` 会报 `requires the 'imagecodecs' package`；装到 2026.11 系列则报 `could not import name 'lzw_decode'`，执行 `pip install "imagecodecs<=2026.3.6"` 回退
 2. conda 的 MKL 版 numpy 在部分机器上 `np.linalg` 崩溃——本项目用 conda 建环境 + pip 装包规避
 3. ROI 和线扫都在主图上点，不是点光谱图
 4. 点映射按钮前必须先框 ROI
@@ -576,7 +576,7 @@ ODEMIS  : 1027 pages, 7.59 MB, 4 Image elements, 1024 EmissionWavelength
 
 ### Common pitfalls
 
-1. Missing `imagecodecs` raises `requires the 'imagecodecs' package`.
+1. Missing `imagecodecs` raises `requires the 'imagecodecs' package`. The 2026.11 series removed `lzw_decode` and fails with `could not import name 'lzw_decode'`; requirements.txt caps it at `<=2026.3.6`.
 2. The conda MKL build of numpy crashes inside `np.linalg` on some machines, which is why this project creates the conda env and then installs the wheels with pip.
 3. ROI selection and line scan start from the main map, never from a spectrum plot.
 4. A mapping button needs an existing ROI.
