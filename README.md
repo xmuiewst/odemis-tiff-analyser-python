@@ -2,7 +2,15 @@
 
 读取、浏览、分析并回写 **ODEMIS / Delmic SPARC** 阴极发光（CL）光谱 TIFF 的桌面工具。
 
+> **普通用户请用安装版**：[odemis-tiff-analyser-install](https://github.com/xmuiewst/odemis-tiff-analyser-install) —— 双击即可安装，无需配置 Python。
+>
+> **本仓库**面向需要阅读源码、二次开发或嵌入自有流程的开发者。
+
 A desktop tool for reading, exploring, analysing and writing back ODEMIS / Delmic SPARC cathodoluminescence spectral TIFF files.
+
+> **End users: use the installer** — [odemis-tiff-analyser-install](https://github.com/xmuiewst/odemis-tiff-analyser-install), double-click and go, no Python setup.
+>
+> **This repository** is for reading the source, extending it, or embedding it in a pipeline.
 
 [中文文档](#中文文档) · [English](#english)
 
